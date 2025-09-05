@@ -1,0 +1,30 @@
+# Python virtual environment
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Log files
+*.log
+
+# Email data files
+successful_emails.txt
+failed_emails.txt
+
+# macOS files
+.DS_Store
+*.app
+
+# Environment
+.env
+.venv
+env/
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+
+# Editor settings
+.vscode/
+.idea/
