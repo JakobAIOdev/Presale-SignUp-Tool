@@ -87,6 +87,9 @@ Create a double-clickable app (macOS only):
 
 This generates `WeekndPresale.app` that can be launched like any other macOS application.
 
+<img width="967" height="406" alt="image" src="https://github.com/user-attachments/assets/7572498e-bf00-49da-8cb1-25559b5cc921" />
+
+
 ## 📈 Form IDs By Region
 
 | Region | Form ID |
