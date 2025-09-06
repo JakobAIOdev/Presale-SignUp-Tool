@@ -5,6 +5,18 @@ Direct API Version - v1.0.0
 
 Automated signup for The Weeknd tour presale with rich terminal interface.
 """
+import sys
+import os
+import subprocess
+try:
+    app_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "venv", "lib", "python3")
+    if os.path.exists(os.path.dirname(app_path)) and not os.path.exists(os.path.join(app_path, "site-packages", "rich")):
+        print("Installing required dependencies...")
+        subprocess.check_call([sys.executable, "-m", "pip", "install", "rich", "requests", "importlib-metadata"])
+        print("Dependencies installed successfully!")
+except Exception as e:
+    print(f"Note: Could not auto-install dependencies: {e}")
+    print("If you're seeing UI issues, try running 'pip install rich requests' manually.")
 
 import requests
 import time
@@ -24,6 +36,7 @@ try:
     from rich.text import Text
     from rich.table import Table
     from rich.logging import RichHandler
+    from rich.live import Live
     RICH_AVAILABLE = True
 except ImportError:
     RICH_AVAILABLE = False
@@ -50,7 +63,6 @@ FORM_REGIONS = {
     "1": "US/Canada"
 }
 
-# Initialize rich console if available
 if RICH_AVAILABLE:
     console = Console()
     logging.basicConfig(
@@ -74,7 +86,6 @@ else:
 logger = logging.getLogger("PresaleSignup")
 
 def print_logo() -> None:
-    """Display the tool logo in the console"""
     if not RICH_AVAILABLE:
         print("\n=== The Weeknd Tour Presale Signup Tool ===\n")
         return
@@ -93,16 +104,22 @@ def print_logo() -> None:
                             PRESALE SIGNUP TOOL
     """
     
-    logo_panel = Panel(
-        Text(logo_text, style="bold yellow"),
-        border_style="bright_blue",
-        title="[bold cyan]Tour 2025[/bold cyan]",
-        subtitle="[bold cyan]Direct API Version[/bold cyan]"
-    )
-    console.print(logo_panel)
+    try:
+        console.clear()
+        
+        logo_panel = Panel(
+            Text(logo_text, style="bold yellow"),
+            border_style="bright_blue",
+            title="[bold cyan]Tour 2025[/bold cyan]",
+            subtitle="[bold cyan]Direct API Version[/bold cyan]"
+        )
+        console.print(logo_panel)
+    except Exception as e:
+        print("\n=== The Weeknd Tour Presale Signup Tool ===\n")
+        print(f"Note: UI rendering issue: {e}")
+        print("To fix UI issues, try running 'pip install rich' manually.")
 
 def parse_arguments() -> argparse.Namespace:
-    """Parse command-line arguments"""
     parser = argparse.ArgumentParser(
         description="The Weeknd Tour Presale Signup Tool",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
@@ -416,77 +433,138 @@ def process_emails(
     
     successful = 0
     failed = 0
+    total_emails = len(emails)
+    current_email = ""
     
-    if RICH_AVAILABLE:
+    def get_progress_table():
         progress_table = Table(title="Progress Summary", show_header=True, header_style="bold magenta")
         progress_table.add_column("Category", style="cyan")
         progress_table.add_column("Count", style="green", justify="right")
-        progress_table.add_row("Total Emails", str(len(emails)))
-        progress_table.add_row("Successful", "0")
-        progress_table.add_row("Failed", "0")
+        progress_table.add_row("Total Emails", str(total_emails))
+        progress_table.add_row("Successful", str(successful))
+        progress_table.add_row("Failed", str(failed))
         progress_table.add_row("Remaining", str(len(emails)))
-        console.print(progress_table)
+        return progress_table
     
-    for i, email in enumerate(emails[:]):
-        if RICH_AVAILABLE:
-            progress_pct = (i / len(emails)) * 100
-            console.print(f"[bold][{progress_pct:.1f}%] Processing email {i+1}/{len(emails)}: [cyan]{email}[/cyan][/bold]")
-        logger.info(f"Processing email {i+1}/{len(emails)}: {email}")
+    def get_status_display():
+        if not current_email:
+            return Text("")
+        progress_pct = ((total_emails - len(emails)) / total_emails) * 100
+        return Text(f"[{progress_pct:.1f}%] Processing: {current_email}", style="bold cyan")
+    
+    if RICH_AVAILABLE:
+        print_logo()
+        progress_table = get_progress_table()
+        console.print(progress_table)
         
-        if not validate_email(email):
-            if RICH_AVAILABLE:
-                console.print(f"[bold red]Invalid email format: {email}[/bold red]")
-            logger.warning(f"Invalid email format: {email}")
-            emails.remove(email)
-            append_to_file(failed_file, email)
-            failed += 1
-            continue
+        initial_display = Table.grid()
+        initial_display.add_row(get_progress_table())
+        initial_display.add_row("")
+        initial_display.add_row(Text("Starting email processing...", style="bold cyan"))
         
-        success = False
-        retries = 0
-        
-        while not success and retries < max_retries:
-            if retries > 0:
-                if RICH_AVAILABLE:
-                    console.print(f"[yellow]Retry #{retries} for {email}[/yellow]")
-                logger.info(f"Retry #{retries} for {email}")
+        with Live(initial_display, refresh_per_second=4, console=console) as live:
+            for i, email in enumerate(emails[:]):
+                current_email = email
+                live.update(get_status_display())
+                logger.info(f"Processing email {i+1}/{total_emails}: {email}")
+                
+                if not validate_email(email):
+                    logger.warning(f"Invalid email format: {email}")
+                    emails.remove(email)
+                    append_to_file(failed_file, email)
+                    failed += 1
+                    live.update(Text(f"❌ Invalid email format: {email}", style="bold red"))
+                    time.sleep(1)
+                    continue
+                
+                success = False
+                retries = 0
+                
+                while not success and retries < max_retries:
+                    if retries > 0:
+                        logger.info(f"Retry #{retries} for {email}")
+                        live.update(Text(f"Retry #{retries} for {email}", style="yellow"))
+                        time.sleep(1)
+                    
+                    success = signup_for_presale(email, form_id, country, verbose)
+                    
+                    if success:
+                        emails.remove(email)
+                        append_to_file(success_file, email)
+                        successful += 1
+                        break
+                    
+                    retries += 1
+                    if retries < max_retries:
+                        random_delay(min_delay // 2, min_delay, test_mode)
+                
+                if not success:
+                    logger.warning(f"❌ Failed to sign up {email} after {max_retries} attempts")
+                    emails.remove(email)
+                    append_to_file(failed_file, email)
+                    failed += 1
+                    live.update(Text(f"❌ Failed to sign up {email} after {max_retries} attempts", style="bold red"))
+                    time.sleep(1) 
+                
+                update_email_file(email_file, emails, test_mode)
+                
+                status_and_progress = Table.grid()
+                status_and_progress.add_row(get_progress_table())
+                status_and_progress.add_row("")
+                
+                if success:
+                    status_text = Text(f"✅ Successfully signed up {email} for presale!", style="bold green")
+                else:
+                    status_text = get_status_display()
+                status_and_progress.add_row(status_text)
+                
+                console.clear()
+                print_logo()
+                
+                live.update(status_and_progress)
+                
+                if emails and i < len(emails) - 1:
+                    random_delay(min_delay, max_delay, test_mode)
+    else:
+        for i, email in enumerate(emails[:]):
+            logger.info(f"Processing email {i+1}/{total_emails}: {email}")
             
-            success = signup_for_presale(email, form_id, country, verbose)
-            
-            if success:
+            if not validate_email(email):
+                logger.warning(f"Invalid email format: {email}")
                 emails.remove(email)
-                append_to_file(success_file, email)
-                successful += 1
-                break
+                append_to_file(failed_file, email)
+                failed += 1
+                continue
             
-            retries += 1
-            if retries < max_retries:
-                random_delay(min_delay // 2, min_delay, test_mode)
-        
-        if not success:
-            if RICH_AVAILABLE:
-                console.print(f"[bold red]❌ Failed to sign up {email} after {max_retries} attempts[/bold red]")
-            logger.warning(f"❌ Failed to sign up {email} after {max_retries} attempts")
-            emails.remove(email)
-            append_to_file(failed_file, email)
-            failed += 1
-        
-        update_email_file(email_file, emails, test_mode)
-        
-        if RICH_AVAILABLE:
-            console.clear()
-            print_logo()
-            progress_table = Table(title="Progress Summary", show_header=True, header_style="bold magenta")
-            progress_table.add_column("Category", style="cyan")
-            progress_table.add_column("Count", style="green", justify="right")
-            progress_table.add_row("Total Emails", str(i + 1 + len(emails)))
-            progress_table.add_row("Successful", str(successful))
-            progress_table.add_row("Failed", str(failed))
-            progress_table.add_row("Remaining", str(len(emails)))
-            console.print(progress_table)
-        
-        if emails and i < len(emails) - 1:
-            random_delay(min_delay, max_delay, test_mode)
+            success = False
+            retries = 0
+            
+            while not success and retries < max_retries:
+                if retries > 0:
+                    logger.info(f"Retry #{retries} for {email}")
+                
+                success = signup_for_presale(email, form_id, country, verbose)
+                
+                if success:
+                    emails.remove(email)
+                    append_to_file(success_file, email)
+                    successful += 1
+                    break
+                
+                retries += 1
+                if retries < max_retries:
+                    random_delay(min_delay // 2, min_delay, test_mode)
+            
+            if not success:
+                logger.warning(f"❌ Failed to sign up {email} after {max_retries} attempts")
+                emails.remove(email)
+                append_to_file(failed_file, email)
+                failed += 1
+            
+            update_email_file(email_file, emails, test_mode)
+            
+            if emails and i < len(emails) - 1:
+                random_delay(min_delay, max_delay, test_mode)
     
     return successful, failed
 
